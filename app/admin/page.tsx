@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
@@ -133,6 +133,7 @@ function rentalDaysDiff(dateStr?: string | null) {
 
 export default function AdminPage() {
   const supabase = useMemo(() => createClient(), []);
+  const addFileInputRef = useRef<HTMLInputElement>(null);
 
   // Auth
   const [checking, setChecking] = useState(true);
@@ -403,39 +404,33 @@ export default function AdminPage() {
 
     setSaving(true);
     try {
+      const productId = crypto.randomUUID();
       const slug =
         name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-") +
         "-" +
         Date.now();
 
-      const { data: product, error } = await supabase
-        .from("products")
-        .insert({
-          name: name.trim(),
-          slug,
-          description: description.trim(),
-          category,
-          price: Number(price),
-          image_urls: [],
-          status,
-        })
-        .select("id")
-        .single();
+      // 1. Upload photos FIRST using the generated productId
+      const imageUrls = await uploadPhotos(photos, productId);
 
-      if (error || !product)
-        throw new Error(error?.message || "Could not create product.");
+      // 2. Insert product WITH image_urls already populated
+      const { error } = await supabase.from("products").insert({
+        id: productId,
+        name: name.trim(),
+        slug,
+        description: description.trim(),
+        category,
+        price: Number(price),
+        image_urls: imageUrls,
+        status,
+      });
 
-      const imageUrls = await uploadPhotos(photos, product.id);
-      const { error: imageError } = await supabase
-        .from("products")
-        .update({ image_urls: imageUrls })
-        .eq("id", product.id);
+      if (error) throw new Error(error.message);
 
-      if (imageError) throw new Error(imageError.message);
-
+      // 3. Insert variants
       if (cleanVariants.length > 0) {
         const rows = cleanVariants.map((v) => ({
-          product_id: product.id,
+          product_id: productId,
           size: v.size.trim() || null,
           color: v.color.trim() || null,
           sku: v.sku.trim() || null,
@@ -455,6 +450,7 @@ export default function AdminPage() {
       setStatus("active");
       setPhotos([]);
       setVariants([{ size: "", color: "", sku: "", stock_quantity: 1 }]);
+      if (addFileInputRef.current) addFileInputRef.current.value = "";
       await loadProducts();
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Something went wrong.");
@@ -619,32 +615,32 @@ export default function AdminPage() {
     }
 
     if (["paid", "processing", "shipped", "delivered"].includes(newStatus)) {
-  try {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const token = sessionData.session?.access_token;
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
 
-    await fetch("/api/notify", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        event: newStatus,
-        order: {
-          payment_ref: order.payment_ref,
-          customer_name: order.customer_name,
-          email: order.email,
-          whatsapp_phone: order.whatsapp_phone,
-          phone: order.phone,
-          total_amount: order.total_amount,
-          items: order.items,
-          status: newStatus,
-        },
-      }),
-    });
-  } catch {}
-}
+        await fetch("/api/notify", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            event: newStatus,
+            order: {
+              payment_ref: order.payment_ref,
+              customer_name: order.customer_name,
+              email: order.email,
+              whatsapp_phone: order.whatsapp_phone,
+              phone: order.phone,
+              total_amount: order.total_amount,
+              items: order.items,
+              status: newStatus,
+            },
+          }),
+        });
+      } catch { }
+    }
 
     setMessage(`Order ${order.payment_ref} updated to ${newStatus}.`);
     await loadOrders();
@@ -682,8 +678,7 @@ export default function AdminPage() {
     if (error) setMessage(error.message);
     else {
       setMessage(
-        `Rental ${order.payment_ref} marked as ${
-          !isReturned ? "RETURNED" : "NOT returned"
+        `Rental ${order.payment_ref} marked as ${!isReturned ? "RETURNED" : "NOT returned"
         }.`
       );
       await loadOrders();
@@ -907,8 +902,8 @@ export default function AdminPage() {
     orderFilter === "all"
       ? orders
       : orderFilter === "rentals"
-      ? orders.filter((o) => o.has_shoot_rental)
-      : orders.filter((o) => o.status === orderFilter);
+        ? orders.filter((o) => o.has_shoot_rental)
+        : orders.filter((o) => o.status === orderFilter);
 
   const rentalOrders = orders
     .filter((o) => o.has_shoot_rental)
@@ -964,11 +959,10 @@ export default function AdminPage() {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
-              className={`px-5 py-2.5 rounded-full text-xs uppercase tracking-[0.18em] font-bold transition-all ${
-                activeTab === tab.id
-                  ? "bg-[#2B2118] text-[#F5F1EA]"
-                  : "bg-white text-[#5A4A3A] border border-[#EAE2D6] hover:border-[#2B2118]"
-              }`}
+              className={`px-5 py-2.5 rounded-full text-xs uppercase tracking-[0.18em] font-bold transition-all ${activeTab === tab.id
+                ? "bg-[#2B2118] text-[#F5F1EA]"
+                : "bg-white text-[#5A4A3A] border border-[#EAE2D6] hover:border-[#2B2118]"
+                }`}
             >
               {tab.label}
             </button>
@@ -985,7 +979,6 @@ export default function AdminPage() {
       {/* ================= OVERVIEW ================= */}
       {activeTab === "overview" && (
         <div className="max-w-7xl mx-auto px-5 md:px-10 py-8 space-y-8">
-          {/* KPI cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="bg-white border border-[#EAE2D6] rounded-2xl p-5">
               <p className="text-[10px] uppercase tracking-widest text-[#7A6B5D] font-bold">
@@ -1036,7 +1029,6 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Rentals KPI */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="bg-[#241D18] text-[#F5F1EA] rounded-2xl p-5 border border-white/10">
               <p className="text-[10px] uppercase tracking-widest text-[#C9B18C] font-bold">
@@ -1055,9 +1047,8 @@ export default function AdminPage() {
                 Overdue Rentals
               </p>
               <p
-                className={`font-serif-luxury text-4xl font-semibold mt-1 ${
-                  kpis.overdueRentals > 0 ? "text-[#8B2E2E]" : "text-[#2E7D32]"
-                }`}
+                className={`font-serif-luxury text-4xl font-semibold mt-1 ${kpis.overdueRentals > 0 ? "text-[#8B2E2E]" : "text-[#2E7D32]"
+                  }`}
               >
                 {kpis.overdueRentals}
               </p>
@@ -1081,7 +1072,6 @@ export default function AdminPage() {
             </div>
           </div>
 
-          {/* Recent orders preview */}
           <div className="bg-white border border-[#EAE2D6] rounded-2xl p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-serif-luxury text-2xl font-semibold">
@@ -1124,7 +1114,6 @@ export default function AdminPage() {
             )}
           </div>
 
-          {/* Rentals due soon */}
           <div className="bg-white border border-[#EAE2D6] rounded-2xl p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-serif-luxury text-2xl font-semibold">
@@ -1151,9 +1140,8 @@ export default function AdminPage() {
                       diff === 0
                         ? "Today"
                         : diff > 0
-                        ? `In ${diff} day${diff > 1 ? "s" : ""}`
-                        : `Overdue ${Math.abs(diff)} day${
-                            Math.abs(diff) > 1 ? "s" : ""
+                          ? `In ${diff} day${diff > 1 ? "s" : ""}`
+                          : `Overdue ${Math.abs(diff)} day${Math.abs(diff) > 1 ? "s" : ""
                           }`;
                     return (
                       <div
@@ -1168,13 +1156,12 @@ export default function AdminPage() {
                           </p>
                         </div>
                         <span
-                          className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full ${
-                            diff < 0
-                              ? "bg-[#8B2E2E] text-white"
-                              : diff === 0
+                          className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full ${diff < 0
+                            ? "bg-[#8B2E2E] text-white"
+                            : diff === 0
                               ? "bg-[#D4AF37] text-[#1A1400]"
                               : "bg-[#B7F000] text-[#1A2400]"
-                          }`}
+                            }`}
                         >
                           {label}
                         </span>
@@ -1283,19 +1270,27 @@ export default function AdminPage() {
                   First photo is the main shop image. Max 8MB each.
                 </p>
 
-                <label className="mt-3 flex cursor-pointer flex-col items-center justify-center border-2 border-dashed border-[#C9B18C] bg-[#FAF7F2] px-5 py-6 text-center rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => addFileInputRef.current?.click()}
+                  className="mt-3 flex w-full cursor-pointer flex-col items-center justify-center border-2 border-dashed border-[#C9B18C] bg-[#FAF7F2] px-5 py-6 text-center rounded-xl"
+                >
                   <span className="text-xl text-[#8C6D46]">＋</span>
                   <span className="mt-1 text-xs font-semibold">
                     Choose product photos
                   </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={addPhotos}
-                    className="hidden"
-                  />
-                </label>
+                  <span className="text-[10px] text-[#7A6B5D] mt-1">
+                    Max 8MB each
+                  </span>
+                </button>
+                <input
+                  ref={addFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  onChange={addPhotos}
+                  className="hidden"
+                />
 
                 {photos.map((photo, index) => (
                   <div
@@ -1459,13 +1454,12 @@ export default function AdminPage() {
                           {product.name}
                         </h3>
                         <span
-                          className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded ${
-                            product.status === "active"
-                              ? "bg-[#B7F000] text-[#1A2400]"
-                              : product.status === "sold"
+                          className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded ${product.status === "active"
+                            ? "bg-[#B7F000] text-[#1A2400]"
+                            : product.status === "sold"
                               ? "bg-[#8B2E2E] text-white"
                               : "bg-[#EAE2D6] text-[#5A4A3A]"
-                          }`}
+                            }`}
                         >
                           {product.status}
                         </span>
@@ -1534,11 +1528,10 @@ export default function AdminPage() {
                   <button
                     key={f}
                     onClick={() => setOrderFilter(f)}
-                    className={`px-4 py-2 rounded-full text-[11px] uppercase tracking-widest font-bold ${
-                      orderFilter === f
-                        ? "bg-[#2B2118] text-[#F5F1EA]"
-                        : "bg-white border border-[#EAE2D6] text-[#5A4A3A]"
-                    }`}
+                    className={`px-4 py-2 rounded-full text-[11px] uppercase tracking-widest font-bold ${orderFilter === f
+                      ? "bg-[#2B2118] text-[#F5F1EA]"
+                      : "bg-white border border-[#EAE2D6] text-[#5A4A3A]"
+                      }`}
                   >
                     {f}
                   </button>
@@ -1576,15 +1569,14 @@ export default function AdminPage() {
                           </span>
                         )}
                         <span
-                          className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${
-                            order.status === "delivered"
-                              ? "bg-[#22C55E] text-white"
-                              : order.status === "shipped"
+                          className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full ${order.status === "delivered"
+                            ? "bg-[#22C55E] text-white"
+                            : order.status === "shipped"
                               ? "bg-[#2B2118] text-[#F5F1EA]"
                               : order.status === "paid"
-                              ? "bg-[#B7F000] text-[#1A2400]"
-                              : "bg-[#EAE2D6] text-[#5A4A3A]"
-                          }`}
+                                ? "bg-[#B7F000] text-[#1A2400]"
+                                : "bg-[#EAE2D6] text-[#5A4A3A]"
+                            }`}
                         >
                           {order.status}
                         </span>
@@ -1756,15 +1748,14 @@ export default function AdminPage() {
                 return (
                   <div
                     key={o.id}
-                    className={`rounded-2xl border p-5 ${
-                      isReturned
-                        ? "bg-[#FAF7F2] border-[#EAE2D6] opacity-70"
-                        : overdue
+                    className={`rounded-2xl border p-5 ${isReturned
+                      ? "bg-[#FAF7F2] border-[#EAE2D6] opacity-70"
+                      : overdue
                         ? "bg-red-50 border-red-300"
                         : dueToday
-                        ? "bg-[#D4AF37]/15 border-[#D4AF37]"
-                        : "bg-white border-[#EAE2D6]"
-                    }`}
+                          ? "bg-[#D4AF37]/15 border-[#D4AF37]"
+                          : "bg-white border-[#EAE2D6]"
+                      }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
@@ -1846,11 +1837,10 @@ export default function AdminPage() {
 
                         <button
                           onClick={() => toggleRentalReturned(o)}
-                          className={`px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest ${
-                            isReturned
-                              ? "bg-white border border-[#2B2118]/25 text-[#2B2118]"
-                              : "bg-[#2B2118] text-[#F5F1EA] hover:bg-[#4A3E33]"
-                          }`}
+                          className={`px-4 py-2 rounded-xl text-[10px] font-bold uppercase tracking-widest ${isReturned
+                            ? "bg-white border border-[#2B2118]/25 text-[#2B2118]"
+                            : "bg-[#2B2118] text-[#F5F1EA] hover:bg-[#4A3E33]"
+                            }`}
                         >
                           {isReturned ? "Undo Returned" : "Mark Returned"}
                         </button>
@@ -2034,19 +2024,18 @@ export default function AdminPage() {
                               {p.code}
                             </p>
                             <span
-                              className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded ${
-                                effectivelyActive
-                                  ? "bg-[#B7F000] text-[#1A2400]"
-                                  : "bg-[#EAE2D6] text-[#5A4A3A]"
-                              }`}
+                              className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded ${effectivelyActive
+                                ? "bg-[#B7F000] text-[#1A2400]"
+                                : "bg-[#EAE2D6] text-[#5A4A3A]"
+                                }`}
                             >
                               {expired
                                 ? "Expired"
                                 : limitReached
-                                ? "Limit reached"
-                                : p.active
-                                ? "Active"
-                                : "Inactive"}
+                                  ? "Limit reached"
+                                  : p.active
+                                    ? "Active"
+                                    : "Inactive"}
                             </span>
                           </div>
 
@@ -2060,17 +2049,17 @@ export default function AdminPage() {
                             {p.discount_type === "percent"
                               ? `${p.discount_value}% off`
                               : `MWK ${Number(
-                                  p.discount_value
-                                ).toLocaleString()} off`}
+                                p.discount_value
+                              ).toLocaleString()} off`}
                             {p.min_order_amount
                               ? ` · Min MWK ${Number(
-                                  p.min_order_amount
-                                ).toLocaleString()}`
+                                p.min_order_amount
+                              ).toLocaleString()}`
                               : ""}
                             {p.expires_at
                               ? ` · Expires ${new Date(
-                                  p.expires_at
-                                ).toLocaleDateString()}`
+                                p.expires_at
+                              ).toLocaleDateString()}`
                               : ""}
                           </p>
 
@@ -2130,7 +2119,6 @@ export default function AdminPage() {
             </button>
           </div>
 
-          {/* Reports */}
           <div className="mb-8">
             <h3 className="font-serif-luxury text-xl mb-3">
               Reported Posts ({plugReports.length})

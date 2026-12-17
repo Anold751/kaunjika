@@ -66,10 +66,18 @@ export default function CartPage() {
       return;
     }
 
-    const { data } = await supabase
+    // Select ONLY current columns (no reserved_until / reserved_by)
+    const { data, error } = await supabase
       .from("products")
       .select("id, status, sold_at, product_variants(stock_quantity)")
       .in("id", ids);
+
+    if (error) {
+      // Do not mark items unavailable if the query itself failed
+      console.error("Cart validation error:", error.message);
+      setUnavailable({});
+      return;
+    }
 
     const map = new Map((data || []).map((p: any) => [p.id, p]));
     const bad: Record<string, string> = {};
@@ -188,7 +196,7 @@ export default function CartPage() {
                   Availability Alert
                 </p>
                 <p>
-                  Some 1-of-1 pieces in your bag were just sold or reserved. Remove them to continue.
+                  Some 1-of-1 pieces in your bag were sold or are no longer available. Remove them to continue.
                 </p>
                 <ul className="mt-2 space-y-1 text-xs">
                   {items
@@ -211,9 +219,8 @@ export default function CartPage() {
                   return (
                     <div
                       key={`${item.productId}-${idx}`}
-                      className={`bg-white rounded-2xl border p-4 flex gap-4 items-center ${
-                        isBad ? "border-red-300 opacity-80" : "border-[#EAE2D6]"
-                      }`}
+                      className={`bg-white rounded-2xl border p-4 flex gap-4 items-center ${isBad ? "border-red-300 opacity-80" : "border-[#EAE2D6]"
+                        }`}
                     >
                       <img
                         src={item.image}
@@ -223,13 +230,12 @@ export default function CartPage() {
                       <div className="flex-1">
                         <div className="flex flex-wrap items-center gap-2 mb-1">
                           <span
-                            className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded ${
-                              isRental
-                                ? "bg-[#B7F000] text-[#1A2400]"
-                                : "bg-[#2B2118] text-[#F5F1EA]"
-                            }`}
+                            className={`text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded ${isRental
+                              ? "bg-[#B7F000] text-[#1A2400]"
+                              : "bg-[#2B2118] text-[#F5F1EA]"
+                              }`}
                           >
-                            {isRental ? "Shoot Rental · 100% Upfront" : "Buy 1 of 1 · 100% Upfront"}
+                            {isRental ? "Shoot Rental" : "Buy 1 of 1"}
                           </span>
                           {isBad && (
                             <span className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded bg-red-600 text-white">

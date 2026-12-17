@@ -124,11 +124,10 @@ function TrackContent() {
                     return (
                       <div key={step} className="text-center">
                         <div
-                          className={`w-6 h-6 mx-auto rounded-full mb-1 flex items-center justify-center text-[10px] font-bold ${
-                            done
-                              ? "bg-[#22C55E] text-white"
-                              : "bg-[#EAE2D6] text-[#7A6B5D]"
-                          }`}
+                          className={`w-6 h-6 mx-auto rounded-full mb-1 flex items-center justify-center text-[10px] font-bold ${done
+                            ? "bg-[#22C55E] text-white"
+                            : "bg-[#EAE2D6] text-[#7A6B5D]"
+                            }`}
                         >
                           {done ? "✓" : idx + 1}
                         </div>

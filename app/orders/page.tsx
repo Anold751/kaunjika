@@ -41,7 +41,7 @@ export default function OrdersPage() {
     try {
       const hist = JSON.parse(localStorage.getItem("kaunjika_orders") || "[]");
       if (Array.isArray(hist)) setLocalHistory(hist);
-    } catch {}
+    } catch { }
 
     const supabase = createClient();
     supabase.auth.getUser().then(async ({ data }) => {
